@@ -35,7 +35,7 @@ import { AiModelSelect } from "./ai-model-choice";
 import type { Bootstrap } from "@/lib/types";
 
 // reasoningEffort: OpenAI-compatible only (#1048); empty or absent: not sent.
-type Provider = { kind: AiProviderKind; baseUrl: string; model: string; embeddingModel: string; reasoningEffort?: string };
+type Provider = { kind: AiProviderKind; baseUrl: string; model: string; embeddingModel: string; reasoningEffort?: string; apiMode?: "chat-completions" | "responses" };
 type KeyInfo = { stored: boolean; hint: string; fromEnv?: boolean; unreadable?: boolean };
 type InstanceAi = {
   enabled: boolean;
@@ -201,6 +201,11 @@ function ProviderFields({
           <input id={`${idPrefix}-embed`} list={`${idPrefix}-models`} maxLength={200} value={value.embeddingModel} onChange={(e) => onChange({ ...value, embeddingModel: e.target.value })} />
         </SettingRow>
       )}
+      {value.kind === "openai" && <SettingRow id={`${idPrefix}-api-mode`} label={t("API-Format", "API format")} description={t("Das vom Anbieter unterstützte Format.", "The format supported by the provider.")}>
+        <select id={`${idPrefix}-api-mode`} value={value.apiMode || "chat-completions"} onChange={(event) => onChange({ ...value, apiMode: event.target.value as Provider["apiMode"] })}>
+          <option value="chat-completions">Chat Completions</option><option value="responses">Responses</option>
+        </select>
+      </SettingRow>}
       {value.kind === "openai" && (
         <SettingRow
           id={`${idPrefix}-effort`}

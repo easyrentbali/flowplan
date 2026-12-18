@@ -12,6 +12,7 @@ import { AI_DEFAULTS, reasoningEffortValue, type AiProviderKind } from "./featur
 import { redactSecrets } from "./redact";
 import { estimateTokens, noteAiCall } from "../metrics";
 import { AI_MESSAGES, AiError, aiFetch, lines, sseEvents, type AiResponse } from "./transport";
+import { responsesBody, responsesPieces } from "./responses";
 
 export type AiConfig = {
   kind: AiProviderKind;
@@ -20,6 +21,7 @@ export type AiConfig = {
   embeddingModel?: string;
   // OpenAI-compatible only (#1048): sent as `reasoning_effort` when set.
   reasoningEffort?: string;
+  apiMode?: "chat-completions" | "responses";
   apiKey?: string;
   // Set by an administrator (may reach private addresses, may use http).
   trusted: boolean;
@@ -117,6 +119,7 @@ function chatRequest(config: AiConfig, input: ChatInput): { url: string; body: u
       };
     }
     case "openai": {
+      if (config.apiMode === "responses") return { url: `${base(config)}/responses`, body: responsesBody(config, input, maxTokens) };
       const withImages = input.messages.map((m, i) => {
         const images = pictures(m);
         if (!images) return messages[i];
@@ -187,6 +190,10 @@ const tokens = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n
 // The text pieces of one provider's stream; the token counts it reports go
 // into `usage`.
 async function* pieces(config: AiConfig, body: AsyncIterable<Buffer>, usage: TokenUsage = {}): AsyncGenerator<string> {
+  if (config.kind === "openai" && config.apiMode === "responses") {
+    yield* responsesPieces(config, body, usage);
+    return;
+  }
   if (config.kind === "ollama") {
     for await (const line of lines(body, MAX_STREAM_BYTES)) {
       if (!line.trim()) continue;

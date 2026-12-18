@@ -1,8 +1,8 @@
 {
   "name": "flowplan",
-  "version": "0.15.0",
+  "version": "0.15.0-erb.1",
   "private": true,
-  "description": "Documents, databases, whiteboards and a daily journal for teams – self-hosted.",
+  "description": "Documents, databases, whiteboards and a daily journal for teams \u2013 self-hosted.",
   "license": "AGPL-3.0-only",
   "homepage": "https://flowplan.org",
   "repository": {

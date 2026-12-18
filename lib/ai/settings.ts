@@ -37,6 +37,7 @@ export const aiProviderSchema = z.object({
   baseUrl: z.string().trim().max(500),
   model: z.string().trim().max(200),
   embeddingModel: z.string().trim().max(200).default(""),
+  apiMode: z.enum(["chat-completions", "responses"]).optional(),
   // OpenAI-compatible only (#1048): `reasoning_effort` of every chat
   // request; empty or absent: not sent, the request stays as before.
   reasoningEffort: z
@@ -115,6 +116,7 @@ function envProvider(): AiProviderSettings | null {
     baseUrl: process.env.FLOWPLAN_AI_BASE_URL?.trim() || (kind === "ollama" ? process.env.OLLAMA_URL?.trim() : "") || AI_DEFAULTS[kind].baseUrl,
     model: process.env.FLOWPLAN_AI_MODEL?.trim() || AI_DEFAULTS[kind].model,
     embeddingModel: process.env.FLOWPLAN_AI_EMBEDDING_MODEL?.trim() ?? AI_DEFAULTS[kind].embeddingModel,
+    ...(kind === "openai" && process.env.FLOWPLAN_AI_API_MODE === "responses" ? { apiMode: "responses" as const } : {}),
     ...envReasoningEffort(kind),
   };
 }

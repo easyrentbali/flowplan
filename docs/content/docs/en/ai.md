@@ -198,3 +198,5 @@ Texts the AI reads – pages, records, e-mails, form answers, transcripts – ca
 **Can the AI change things by itself?** No. AI actions are proposals; only when you select them and press **Run** are they created with your permissions.
 
 **What about the MCP server?** The [MCP server](/mcp) is a different route: an external assistant such as Claude Desktop works with your Flowplan. It is independent of the settings here.
+
+Sub2API: choose Responses API format (`FLOWPLAN_AI_API_MODE=responses`); Chat Completions remains the default.

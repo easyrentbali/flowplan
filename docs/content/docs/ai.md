@@ -198,3 +198,5 @@ Texte, die die KI liest – Seiten, Einträge, E-Mails, Formularantworten, Trans
 **Kann die KI selbst etwas ändern?** Nein. KI-Aktionen sind Vorschläge; erst wenn du sie auswählst und **Ausführen** drückst, werden sie mit deinen Rechten angelegt.
 
 **Was ist mit dem MCP-Server?** Der [MCP-Server](/mcp) ist ein anderer Weg: Dort arbeitet ein externer Assistent wie Claude Desktop mit deinem Flowplan. Er ist unabhängig von den Einstellungen hier.
+
+Sub2API: API-Format Responses wählen (`FLOWPLAN_AI_API_MODE=responses`); Standard bleibt Chat Completions.
