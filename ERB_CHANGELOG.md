@@ -4,6 +4,7 @@
 
 - Named inline database creation in documents and record bodies, native parent ownership and safe Undo.
 - Shared remembered width across mounted/nested side peeks; no modal backdrop blur.
+- Native inline errors translated to English; runtime peek token and generated catalogues covered by the upstream guards.
 - Explicit OpenAI Responses transport with streaming, cancellation, usage and private error handling; existing Chat Completions remains the default.
 - Production build/source provenance and separate native importer image; infrastructure maintained in easyrentbali/x-dashboard-1-test.
 

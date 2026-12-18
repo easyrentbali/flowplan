@@ -6,6 +6,13 @@ import { securityDetail, securityRules } from "./security-kinds";
 import { REPORT_LIMITS, REPORT_REASON_TEXTS } from "./content-report-reasons";
 
 const exact: Record<string, string> = {
+  // Native inline database creation in documents and record bodies.
+  "Ansicht benötigt eine Inline-Datenbank.": "The view requires an inline database.",
+  "parentPageId benötigt isInline.": "parentPageId requires isInline.",
+  "Inline-Datenbank benötigt eine übergeordnete Seite oder einen Eintrag ohne Vorlage.": "An inline database requires a parent page or a record without a template.",
+  "Inline-Datenbank benötigt eine bearbeitbare Dokumentseite oder einen Eintrag.": "An inline database requires an editable document page or record.",
+  "Inline-Erstellung gilt nur für Datenbanken.": "Inline creation is only available for databases.",
+  "Diese Kennung gehört zu einer anderen Seite.": "This identifier belongs to another page.",
   // Relations matched by another property in the import (#1268, lib/import-relations.ts).
   "Abgleich nur für Relationen.": "Matching by a property works only for relations.",
   "Die verknüpfte Datenbank ist gesperrt.": "The related database is locked.",

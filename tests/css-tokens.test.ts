@@ -20,7 +20,7 @@ const RUNTIME: [string, string[], string][] = [
   // look sets an accent or a logo colour; every use keeps a fallback with
   // Flowplan's own colour (tests/accent-literals.test.ts).
   ["lib/workspace-theme.ts", ["--accent", "--accent-soft", "--avatar-bg", "--avatar-ink", "--logo-from", "--logo-to", "--logo-ink", "--logo-glow"], "a workspace's look"],
-  ["components/ui.tsx", ["--avatar-tint", "--modal-heading-bottom"], "an avatar's tint by name; the sticky dialog heading's height"],
+  ["components/ui.tsx", ["--avatar-tint", "--modal-heading-bottom", "--record-peek-width"], "an avatar's tint by name; the sticky dialog heading's height; the remembered record peek width"],
   ["lib/content-labels.ts", ["--callout-label-note", "--callout-label-tip", "--callout-label-important", "--callout-label-warning", "--callout-label-caution", "--page-break-label"], "translated CSS content labels"],
   ["lib/collaboration-cursors.ts", ["--cursor-color"], "a collaborator's colour"],
   ["lib/columns-view.ts", ["--handle-left"], "the column resize handle"],
