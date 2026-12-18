@@ -1,4 +1,6 @@
 "use client";
+import { ViewDisplayPicker } from "./view-display-picker";
+import { viewTypeNames, viewTypeHints } from "@/lib/view-display";
 import { clockOptions } from "@/lib/clock";
 import { postUpload } from "@/lib/upload-progress";
 import { takeDropped, type Dropped } from "@/lib/dropped-files";
@@ -539,36 +541,6 @@ type KeyLift = {
   from: KeyPosition;
   at: KeyPosition;
   across: boolean;
-};
-// i18n-table: 1 – [German, English] pairs
-const viewTypeNames: Record<View["type"], [string, string]> = {
-  table: ["Tabelle", "Table"],
-  board: ["Board", "Board"],
-  calendar: ["Kalender", "Calendar"],
-  gallery: ["Galerie", "Gallery"],
-  list: ["Liste", "List"],
-  timeline: ["Zeitleiste", "Timeline"],
-  form: ["Formular", "Form"],
-  chart: ["Diagramm", "Chart"],
-  feed: ["Feed", "Feed"],
-  sprint: ["Sprints", "Sprints"],
-  study: ["Lernen", "Study"],
-  checklist: ["Checkliste", "Checklist"],
-};
-// i18n-table: 1 – [German, English] pairs
-const viewTypeHints: Record<View["type"], [string, string]> = {
-  table: ["Zeilen und Spalten", "Rows and columns"],
-  board: ["Karten in Spalten, z. B. nach Status", "Cards in columns, e.g. by status"],
-  calendar: ["Einträge an ihrem Datum", "Records on their date"],
-  gallery: ["Karten mit Bildern", "Cards with pictures"],
-  list: ["Kompakte Liste", "Compact list"],
-  timeline: ["Balken über die Zeit", "Bars over time"],
-  form: ["Fragen, die Einträge anlegen", "Questions that create records"],
-  chart: ["Balken, Linien, Torten", "Bars, lines, pies"],
-  feed: ["Einträge mit Inhalt untereinander", "Records with their content"],
-  sprint: ["Backlog und Sprintplanung", "Backlog and sprint planning"],
-  study: ["Karten mit Wiederholung in Abständen lernen", "Learn cards with spaced repetition"],
-  checklist: ["Zum Abhaken, z. B. Einkauf oder Packliste", "To tick off, e.g. shopping or packing"],
 };
 const computedTypes = [
   "id",
@@ -8625,32 +8597,14 @@ function DatabaseViewBody({
             }
           }}
         >
-          <fieldset className="view-type-picker">
-            <legend>{t("Darstellung", "Display")}</legend>
-            <div role="radiogroup" aria-label={t("Darstellung", "Display")} className="view-type-grid">
-              {(Object.keys(viewIcons) as View["type"][]).filter((type) => moduleShownIn(hiddenModules, VIEW_MODULE[type]) && (type !== "checklist" || !!checklistRuleNow)).map((type) => {
-                const Icon = viewIcons[type];
-                return (
-                  <label key={type} className="view-type-card" data-active={viewType === type}>
-                    <input
-                      type="radio"
-                      name="view-type"
-                      value={type}
-                      checked={viewType === type}
-                      onChange={() => {
-                        // The name follows the type until it is typed in.
-                        if (!viewName || Object.values(viewTypeNames).some(([de, en]) => viewName === t(de, en))) setViewName(t(...viewTypeNames[type]));
-                        setViewType(type);
-                      }}
-                    />
-                    <Icon size={20} aria-hidden />
-                    <strong>{t(...viewTypeNames[type])}</strong>
-                    <small>{t(...viewTypeHints[type])}</small>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
+          <ViewDisplayPicker
+            value={viewType}
+            types={(Object.keys(viewIcons) as View["type"][]).filter((type) => moduleShownIn(hiddenModules, VIEW_MODULE[type]) && (type !== "checklist" || !!checklistRuleNow))}
+            onChange={(type) => {
+              if (!viewName || Object.values(viewTypeNames).some(([de, en]) => viewName === t(de, en))) setViewName(t(...viewTypeNames[type]));
+              setViewType(type);
+            }}
+          />
           <label>
             {t("Name", "Name")}
             <input required value={viewName} placeholder={t(...viewTypeNames[viewType])} onChange={(e) => setViewName(e.target.value)} />

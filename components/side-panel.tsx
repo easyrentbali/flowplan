@@ -11,6 +11,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react";
 import { useT } from "./i18n";
+import { useSidePanelWidth } from "./side-panel-width";
 import { SidebarResize } from "./sidebar-resize";
 import { SHEET_HANDLE, useSheetDrag } from "./sheet-drag";
 import { useMedia } from "./use-media";
@@ -18,11 +19,9 @@ import { addBackCloser } from "@/lib/app-back";
 import { claimDock, releaseDock, updateDock } from "@/lib/side-dock";
 import {
   clampSidePanel,
-  readSidePanelWidth,
   SIDE_PANEL_WIDTH,
   SIDE_SHEET_MEDIA,
   sidePanelMax,
-  writeSidePanelWidth,
   type SidePanelKind,
 } from "@/lib/side-panel";
 
@@ -85,12 +84,8 @@ export function SidePanel({
   }, [inline]);
   const sheet = useMedia(SIDE_SHEET_MEDIA);
   const viewport = useViewportWidth();
-  const [wanted, setWanted] = useState<number | null>(() => readSidePanelWidth(kind));
+  const [wanted, chooseWidth] = useSidePanelWidth(kind);
   const width = clampSidePanel(kind, wanted, viewport);
-  const chooseWidth = (value: number | null) => {
-    setWanted(value);
-    writeSidePanelWidth(kind, value);
-  };
   const close = useRef(onClose);
   close.current = onClose;
   // The shell's column: claimed while open, the panel before closes.

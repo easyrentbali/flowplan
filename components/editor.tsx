@@ -133,7 +133,7 @@ import { quoteShortcut } from "@/lib/quote-shortcut-pref-client";
 import { useFormattingToolbar } from "@/lib/toolbar-pref-client";
 import { showsFormattingToolbar } from "@/lib/toolbar-pref";
 import { useToolbarLayout } from "@/lib/toolbar-layout-client";
-import { moduleShownIn, SLASH_MODULE } from "@/lib/feature-modules";
+import { moduleShownIn, SLASH_MODULE, VIEW_MODULE } from "@/lib/feature-modules";
 import { useHiddenModules } from "@/lib/feature-modules-client";
 import { TOOLBAR_DIVIDER, isToolbarBlock, isToolbarGroup, slashIdOf, toolbarEntries, type GroupableButton, type GroupableItem, type ToolbarBlock, type ToolbarButton, type ToolbarItem } from "@/lib/toolbar-layout";
 import { toolbarGroupLabel } from "@/lib/toolbar-layout-labels";
@@ -154,8 +154,11 @@ import {
   linkedDatabaseNode,
   type LinkedEditorContext,
 } from "./linked-database";
+import { inlineDatabaseSetup, inlineViewTypes, type InlineViewType } from "@/lib/inline-database";
+import { ViewDisplayPicker } from "./view-display-picker";
+import { viewTypeNames } from "@/lib/view-display";
 import { freshLinkedIds } from "@/lib/linked-paste";
-import { NodeSelection, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection, type Transaction, type SelectionBookmark } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { useEditor, EditorContent, useEditorState } from "@tiptap/react";
 import { CLIP_TYPE, clipFileName, clipHref, getClip, registerClipTarget, trackClipTarget, type PdfClip } from "@/lib/pdf-clip";
@@ -639,6 +642,13 @@ export default function DocumentEditor({
   const [syncedPicker, setSyncedPicker] = useState<
     { id: string; preview: string; origin: string }[] | null
   >(null);
+  const inlineCreation = useRef<{ pageId: string; rowId?: string; blockId: string; request: Record<string, unknown>; inserted: boolean } | null>(null);
+  const inlineAnchor = useRef<SelectionBookmark | null>(null);
+  const inlineBusy = useRef(false);
+  const [inlineConfigure, setInlineConfigure] = useState(false);
+  const [inlineName, setInlineName] = useState("");
+  const [inlineType, setInlineType] = useState<InlineViewType>("table");
+  const [inlineViewName, setInlineViewName] = useState(t("Tabelle", "Table"));
   const [linkedPicker, setLinkedPicker] = useState(false),
     [linking, setLinking] = useState(false),
     [linkedSearch, setLinkedSearch] = useState(""),
@@ -1467,12 +1477,55 @@ export default function DocumentEditor({
       // suggestion bar follows suggestions added, accepted or rejected,
       // also where the caret stays put (lib/suggestions.ts).
       onTransaction: ({ transaction, appendedTransactions }) => {
+        if (inlineAnchor.current) inlineAnchor.current = inlineAnchor.current.map(transaction.mapping);
         if ((!transaction.docChanged && !transaction.selectionSet) || changesSuggestions([transaction, ...appendedTransactions]))
           tickSoon.current();
       },
     },
     [doc],
   );
+  async function createInlineDatabase() {
+    if (!editor || inlineBusy.current) return;
+    const host = pages.find((p) => p.id === pageId);
+    if (!host) return;
+    inlineBusy.current = true;
+    setLinking(true);
+    setLinkedProblem("");
+    try {
+      const pending = inlineCreation.current ?? {
+        pageId: host.id,
+        rowId,
+        blockId: crypto.randomUUID(),
+        request: { action: "page.create", workspaceId: host.workspace_id, spaceId: host.space_id, parentPageId: host.id, ...(rowId ? { parentRowId: rowId } : {}), isInline: true, kind: "database", title: inlineName.trim(), inlineView: { type: inlineType, name: inlineViewName.trim() }, pageId: crypto.randomUUID() },
+        inserted: false,
+      };
+      inlineCreation.current = pending;
+      if (pending.pageId !== pageId || pending.rowId !== rowId) throw new Error(t("Bitte zur ursprünglichen Seite zurückkehren.", "Return to the original page to finish saving."));
+      const created = await api<{ databaseId: string; viewId: string; view: import("@/lib/types").View }>("/api/command", pending.request);
+      if (!pending.inserted) {
+        // Keep the slash-command position through collaboration changes.
+        // A retry after an uncertain save reuses both source and block IDs.
+        let exists = false;
+        editor.state.doc.descendants((node) => { if (node.type.name === "linkedDatabase" && node.attrs.id === pending.blockId) exists = true; });
+        if (!exists) editor.chain().focus().command(({ tr }) => {
+          if (inlineAnchor.current) tr.setSelection(inlineAnchor.current.resolve(tr.doc));
+          return true;
+        }).insertContent({ type: "linkedDatabase", attrs: { id: pending.blockId, source: created.databaseId, version: "1", views: JSON.stringify([created.view]) } }).run();
+        pending.inserted = true;
+      }
+      await sync();
+      inlineCreation.current = null;
+      inlineAnchor.current = null;
+      setInlineConfigure(false);
+      setLinkedPicker(false);
+    } catch (error) {
+      setLinkedProblem((error as Error).message);
+    } finally {
+      inlineBusy.current = false;
+      setLinking(false);
+    }
+
+  }
   // Comments hidden meanwhile (#794): the passages lose their highlights.
   useEffect(() => {
     if (!commentsShown && editor) setCommentHighlights(editor, [], null);
@@ -2914,11 +2967,13 @@ export default function DocumentEditor({
     {
       id: "linked-database",
       group: "database",
-      name: t("Verknüpfte Datenbank", "Linked database"),
-      keywords: ["datenbank", "db", "database", "linked"],
-      description: t("Bestehende Einträge mit eigener Ansicht", "Existing records with a view of their own"),
+      name: t("Datenbank", "Database"),
+      keywords: ["datenbank", "db", "database", "linked", "inline"],
+      description: t("Inline erstellen oder bestehende Datenbank verknüpfen", "Create inline or link an existing database"),
       icon: TableIcon,
       run: () => {
+        inlineAnchor.current = editor?.state.selection.getBookmark() || null;
+        setInlineConfigure(false);
         setLinkedSearch("");
         setLinkedProblem("");
         setLinkedPicker(true);
@@ -4531,15 +4586,35 @@ export default function DocumentEditor({
       </Modal>
       <Modal sheet
         open={linkedPicker}
-        title={t("Datenbank verknüpfen", "Link database")}
+        title={inlineConfigure ? t("Inline-Datenbank erstellen", "Create inline database") : t("Datenbank einfügen", "Insert database")}
+        wide={inlineConfigure}
         onClose={() => {
-          if (!linking) setLinkedPicker(false);
+          if (!linking) { setInlineConfigure(false); setLinkedPicker(false); }
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           editor?.commands.focus();
         }}
       >
+        {inlineConfigure ? <form onSubmit={(event) => { event.preventDefault(); void createInlineDatabase(); }}>
+          {linkedProblem && <p role="alert">{linkedProblem}</p>}
+          <label>{t("Datenbankname", "Database name")}
+            <input autoFocus required maxLength={200} value={inlineName} disabled={linking || !!inlineCreation.current} onChange={(event) => setInlineName(event.target.value)} />
+          </label>
+          <ViewDisplayPicker disabled={linking || !!inlineCreation.current} value={inlineType} types={inlineViewTypes.filter((type) => moduleShownIn(hiddenModules, VIEW_MODULE[type]))} onChange={(type) => {
+            if (linking || inlineCreation.current) return;
+            if (!inlineViewName || Object.values(viewTypeNames).some(([de, en]) => inlineViewName === t(de, en))) setInlineViewName(t(...viewTypeNames[type]));
+            setInlineType(type as InlineViewType);
+          }} />
+          <label>{t("Ansichtsname", "View name")}
+            <input required maxLength={200} value={inlineViewName} disabled={linking || !!inlineCreation.current} onChange={(event) => setInlineViewName(event.target.value)} />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="button" disabled={linking} onClick={() => setInlineConfigure(false)}>{t("Abbrechen", "Cancel")}</button>
+            <button className="button primary" disabled={linking || !inlineName.trim() || !inlineViewName.trim()}>{inlineCreation.current ? t("Erneut speichern", "Retry save") : t("Datenbank erstellen", "Create database")}</button>
+          </div>
+        </form> : <>
+
         <p>
           {t("Einträge bleiben in der Quelldatenbank. Filter und Darstellung gelten nur für diese Einbettung.", "Records stay in the source database. Filters and layout only apply to this embed.")}
         </p>
@@ -4565,6 +4640,18 @@ export default function DocumentEditor({
         )}
         {linkedProblem && <p role="alert">{linkedProblem}</p>}
         <div className="linked-source-list">
+          {pages.find((p) => p.id === pageId)?.kind === (rowId ? "database" : "document") && (
+            <button className="button primary" disabled={linking} onClick={() => {
+              if (!inlineCreation.current) {
+                setInlineName(linkedSearch.trim() || t("Neue Datenbank", "New database"));
+                setInlineType("table");
+                setInlineViewName(t("Tabelle", "Table"));
+              }
+              setInlineConfigure(true);
+            }}>
+              {t("Neue Inline-Datenbank erstellen", "Create new inline database")}
+            </button>
+          )}
           {linkedShown.map((source) => (
               <button
                 className="button"
@@ -4634,6 +4721,7 @@ export default function DocumentEditor({
             ))}
           {!linkedShown.length && <p className="muted">{t("Keine passende Datenbank.", "No matching database.")}</p>}
         </div>
+        </>}
       </Modal>
       <Modal sheet open={link} onClose={() => setLink(false)} title={linkEdit?.href ? t("Link bearbeiten", "Edit link") : t("Link einfügen", "Insert link")}>
         <form

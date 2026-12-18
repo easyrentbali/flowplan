@@ -1059,18 +1059,19 @@
         "id": "linked-database",
         "group": "database",
         "name": [
-          "Verknüpfte Datenbank",
-          "Linked database"
+          "Datenbank",
+          "Database"
         ],
         "keywords": [
           "datenbank",
           "db",
           "database",
-          "linked"
+          "linked",
+          "inline"
         ],
         "description": [
-          "Bestehende Einträge mit eigener Ansicht",
-          "Existing records with a view of their own"
+          "Inline erstellen oder bestehende Datenbank verknüpfen",
+          "Create inline or link an existing database"
         ]
       },
       {

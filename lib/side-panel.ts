@@ -37,19 +37,36 @@ const storage = (): Store | null => {
   }
 };
 // The dragged width, or null for the default (also for anything unreadable).
+const unavailableStorageWidths = new Map<SidePanelKind, number | null>();
 export function readSidePanelWidth(kind: SidePanelKind, store: Store | null = storage()): number | null {
   try {
-    const value = Number(store?.getItem(SIDE_PANEL_WIDTH[kind].key));
+    if (!store) return unavailableStorageWidths.get(kind) ?? null;
+    const value = Number(store.getItem(SIDE_PANEL_WIDTH[kind].key));
     return Number.isFinite(value) && value >= 200 && value <= 4000 ? Math.round(value) : null;
   } catch {
-    return null;
+    return unavailableStorageWidths.get(kind) ?? null;
   }
+}
+export const SIDE_PANEL_WIDTH_EVENT = "flowplan-side-panel-width";
+export function subscribeSidePanelWidth(listener: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(SIDE_PANEL_WIDTH_EVENT, listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener(SIDE_PANEL_WIDTH_EVENT, listener);
+    window.removeEventListener("storage", listener);
+  };
 }
 export function writeSidePanelWidth(kind: SidePanelKind, width: number | null, store: Store | null = storage()) {
   try {
     if (width === null) store?.removeItem(SIDE_PANEL_WIDTH[kind].key);
     else store?.setItem(SIDE_PANEL_WIDTH[kind].key, String(Math.round(width)));
   } catch {}
+  // A blocked storage still lets the current tabs resize for this session.
+  if (typeof window !== "undefined") {
+    unavailableStorageWidths.set(kind, width);
+    window.dispatchEvent(new Event(SIDE_PANEL_WIDTH_EVENT));
+  }
 }
 
 // Phones (below 768 px): a bottom sheet over the lower part of the page.

@@ -5426,7 +5426,7 @@ tr:hover .row-open,
   position: fixed;
   inset: 0;
   background: var(--modal-overlay-tint);
-  backdrop-filter: blur(3px);
+  backdrop-filter: none;
   z-index: var(--z-modal-overlay);
   animation: fade-in 0.12s ease;
 }
@@ -48705,5 +48705,19 @@ td > span > .required-missing:only-child {
 @media (max-width: 600px) {
   .open-in-app .open-in-app-always {
     margin-left: 0;
+  }
+}
+
+/* Side peek: use the native per-device record width and keep the grip
+   available while its content scrolls. */
+@media (min-width: 768px) {
+  .modal.modal-side > .sidebar-resize {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: calc(100vw - var(--record-peek-width, 620px) - 4px);
+    right: auto;
+    height: 100dvh;
+    z-index: 2;
   }
 }

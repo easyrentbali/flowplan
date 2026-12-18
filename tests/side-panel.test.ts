@@ -191,3 +191,16 @@ test("published pages: record links of the database shown", () => {
   assert.equal(recordLinkOf("https://elsewhere.example/share/tok/page1?row=r1", here), null);
   assert.equal(recordLinkOf("/share/tok/page1?view=v2", here), null);
 });
+
+test("width writes notify already mounted peeks and subscriptions clean up", async () => {
+ const {subscribeSidePanelWidth,SIDE_PANEL_WIDTH_EVENT}=await import('../lib/side-panel');
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'window');
+ const target=new EventTarget();Object.defineProperty(globalThis,'window',{value:target,configurable:true});
+ const store=memory();let updates=0;
+ const remove=subscribeSidePanelWidth(()=>updates++);
+ try{
+  writeSidePanelWidth('record',812,store);assert.equal(updates,1);assert.equal(readSidePanelWidth('record',store),812);
+  target.dispatchEvent(new Event('storage'));assert.equal(updates,2);
+  remove();target.dispatchEvent(new Event(SIDE_PANEL_WIDTH_EVENT));assert.equal(updates,2);
+ }finally{remove();if(descriptor)Object.defineProperty(globalThis,'window',descriptor);else Reflect.deleteProperty(globalThis,'window');}
+});

@@ -1,4 +1,7 @@
 "use client";
+import { useSidePanelWidth } from "./side-panel-width";
+import { SidebarResize } from "./sidebar-resize";
+import { clampSidePanel, sidePanelMax } from "@/lib/side-panel";
 import { serverMessage } from "@/lib/server-message";
 import { IDEMPOTENCY_CODES, IDEMPOTENCY_HEADER, idempotencyKeyOf } from "@/lib/idempotency-key";
 import {
@@ -183,6 +186,18 @@ export function Modal({
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }) {
   const t = useT();
+  const sidePeek = className.split(/\s+/).includes("modal-side");
+  const [peekWidth, resizePeek] = useSidePanelWidth("record");
+  const [peekViewport, setPeekViewport] = useState(() => typeof window === "undefined" ? 1280 : window.innerWidth);
+  useEffect(() => {
+    if (!open || !sidePeek) return;
+    const update = () => setPeekViewport(document.documentElement.clientWidth || window.innerWidth);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [open, sidePeek]);
+  const peekPixels = clampSidePanel("record", peekWidth ?? 620, peekViewport);
+
   // Failures while the dialog is open show at its top instead of as a toast
   // behind it (see showError below); confirmations likewise, as a neutral
   // notice (showNotice).
@@ -260,6 +275,7 @@ export function Modal({
         <Dialog.Overlay className="modal-overlay" ref={overlay} />
         <Dialog.Content
           className={`modal ${wide ? "modal-wide" : ""}${sheet ? " modal-sheet" : ""} ${className}`}
+          style={sidePeek && peekViewport >= 768 ? { width: peekPixels, "--record-peek-width": `${peekPixels}px` } as React.CSSProperties : undefined}
           aria-describedby={undefined}
           aria-labelledby={undefined}
           aria-label={title}
@@ -287,6 +303,7 @@ export function Modal({
           }}
           ref={contentRef}
         >
+          {sidePeek && peekViewport >= 768 && <SidebarResize width={peekPixels} onWidth={resizePeek} edge="start" min={360} max={sidePanelMax("record", peekViewport)} fallback={620} label={t("Breite der Seitenvorschau", "Side peek width")} hint={t("Ziehen oder Pfeiltasten; Doppelklick setzt zurück", "Drag or use arrow keys; double-click to reset")} />}
           <div className="modal-scroll-sentinel" aria-hidden />
           {sheet && <div className={SHEET_HANDLE} aria-hidden />}
           <div className="modal-heading" data-stuck={stuck || undefined}>

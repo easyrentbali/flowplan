@@ -1,3 +1,5 @@
+import { VIEW_MODULE } from "./feature-modules";
+import { inlineDatabaseSetup, inlineViewTypes } from "./inline-database";
 import { MAX_PROPERTIES } from "./page-properties";
 import { fillPagePlaceholders } from "./page-placeholders";
 import { replacedState } from "./document-lineage";
@@ -2197,7 +2199,15 @@ async function runCommand(
           );
         if (!s || !["editor", "owner"].includes(await spaceRole(user, s) || ""))
           throw new HttpError(403, "Kein Zugriff auf Bereich.");
-        const parent = b.parentId ? uuid.parse(b.parentId) : null;
+        const inline = z.boolean().default(false).parse(b.isInline);
+        if (b.inlineView !== undefined && !inline) throw new HttpError(400, "Ansicht benötigt eine Inline-Datenbank.");
+        const inlineView = z.object({ type: z.enum(inlineViewTypes).default("table"), name: z.string().trim().min(1).max(200).optional() }).strict().default({ type: "table" }).parse(b.inlineView);
+        if (inline) await requireModuleIn(VIEW_MODULE[inlineView.type], wid());
+        if (b.parentPageId !== undefined && !inline)
+          throw new HttpError(400, "parentPageId benötigt isInline.");
+        if (inline && (!b.parentPageId && !b.parentId || b.parentId && b.parentPageId && b.parentId !== b.parentPageId || b.templateId || b.starterTemplate || b.aiDatabase !== undefined || b.databaseKind))
+          throw new HttpError(400, "Inline-Datenbank benötigt eine übergeordnete Seite oder einen Eintrag ohne Vorlage.");
+        const parent = (b.parentPageId || b.parentId) ? uuid.parse(b.parentPageId || b.parentId) : null;
         // Below a record of the parent database (#231, lib/record-pages.ts).
         const parentRow = b.parentRowId ? uuid.parse(b.parentRowId) : null;
         if (parentRow && !parent) throw new HttpError(400, "Die Datenbank des Eintrags fehlt.");
@@ -2205,6 +2215,8 @@ async function runCommand(
           const p = await requirePage(user, parent, true);
           // Nothing new below a journal behind a PIN not entered.
           await requireUnlocked(user, p);
+          if (inline && ((parentRow ? p.kind !== "database" : p.kind !== "document") || p.workspace_id !== wid() || p.locked))
+            throw new HttpError(409, "Inline-Datenbank benötigt eine bearbeitbare Dokumentseite oder einen Eintrag.");
           if (p.space_id !== sid)
             throw new HttpError(
               400,
@@ -2228,6 +2240,7 @@ async function runCommand(
           z
             .enum(["document", "database", "whiteboard", "journal", "dashboard", "notebook", "workflow"])
             .parse(b.kind || "document");
+        if (inline && kind !== "database") throw new HttpError(400, "Inline-Erstellung gilt nur für Datenbanken.");
         // Workflows (#168): not when switched off on the instance; no kind
         // switched off for the instance (#386).
         if (kind === "workflow") await assertWorkflowsEnabled();
@@ -2247,7 +2260,12 @@ async function runCommand(
         // once (lib/client-ids.ts).
         const claimed = b.pageId !== undefined ? await claimPageId(user, wid(), sid, b.pageId) : null;
         if (claimed?.existing) {
-          result = { id: claimed.id };
+          if (inline) {
+            const existing = await requirePage(user, claimed.id, true);
+            if (existing.kind !== "database" || existing.parent_id !== parent || existing.parent_row_id !== parentRow)
+              throw new HttpError(409, "Diese Kennung gehört zu einer anderen Seite.");
+          }
+          result = inline ? { id: claimed.id, databaseId: claimed.id, viewId: inlineView.type, view: (await database(claimed.id)).views.find((v) => v.id === inlineView.type) } : { id: claimed.id };
           break;
         }
         const exampleRows =
@@ -2265,6 +2283,11 @@ async function runCommand(
           b.aiDatabase !== undefined ? "empty" : z.enum(databaseKinds).default("tasks").parse(b.databaseKind ?? undefined),
           claimed?.id,
         );
+        if (inline) {
+          const setup = inlineDatabaseSetup(ct, inlineView);
+          await run("UPDATE databases SET fields=?,views=? WHERE page_id=?", JSON.stringify(setup.fields), JSON.stringify(setup.views), created);
+          await run("UPDATE pages SET icon='database' WHERE id=?", created);
+        }
         if (firstSheet) await run("UPDATE notebook_sheets SET id=? WHERE page_id=?", firstSheet, created);
         if (parentRow) await run("UPDATE pages SET parent_row_id=? WHERE id=?", parentRow, created);
         // A new workflow runs in the creator's time zone (their browser's):
@@ -2310,7 +2333,7 @@ async function runCommand(
         }
         await afterEncryptedPageCreate(created, b);
         await pageCreatedEvent(created, user.id);
-        result = { id: created };
+        result = inline ? { id: created, databaseId: created, viewId: inlineView.type, view: inlineDatabaseSetup(ct, inlineView).views[0] } : { id: created };
         break;
       }
       case "page.update": {
