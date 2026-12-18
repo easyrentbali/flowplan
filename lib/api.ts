@@ -1,12 +1,15 @@
 import { VIEW_MODULE } from "./feature-modules";
 import { inlineDatabaseSetup, inlineViewTypes } from "./inline-database";
 import { MAX_PROPERTIES } from "./page-properties";
+import { slaCommented } from "./sla-server";
 import { fillPagePlaceholders } from "./page-placeholders";
 import { replacedState } from "./document-lineage";
 import { rescuePageDocument, rescueRowDocument } from "./document-rescue";
 import { withReadMemo } from "./read-memo";
 import { withRowActivity } from "./row-activity-context";
 import { applyImportUpdates, importMatchInput, planImportMatch, previewImportMatch } from "./import-update";
+import { applyRelationMatch, previewRelationMatch, relationMatchInput } from "./import-relations";
+import { importedAuthor, importedTime, importNotes, keepTicketNumbers, NOTES_PER_CALL, parseNotes, requireImportToken, type ImportNote } from "./record-import";
 import { duplicateNewOptions } from "./option-search";
 import { sidebarPages, withKeptParts, workspaceMembers } from "./bootstrap-pages";
 import { noteRequestAction } from "./request-context";
@@ -24,6 +27,7 @@ import { setUserToolbarLayout, userToolbarLayoutState } from "./user-toolbar-lay
 import { setUserMotion, userMotion } from "./user-motion";
 import { setUserFullWidthPages, userFullWidthPages } from "./user-page-width";
 import { setUserCommentMargin, userCommentMargin } from "./user-comment-margin";
+import { setUserPageComments, setUserSubpageList, userPageLayout } from "./user-page-layout";
 import { setUserStrikeDoneTasks, userStrikeDoneTasks } from "./user-done-strike";
 import { setUserWhiteboardCanvas, userWhiteboardCanvas } from "./user-whiteboard-canvas";
 import { setUserPageOpen, userPageOpen } from "./user-page-open";
@@ -36,7 +40,7 @@ import { setUserTextSize, userTextSize } from "./user-text-size";
 import { setUserHiddenSidebarTools, userHiddenSidebarTools } from "./user-sidebar-tools";
 import { setUserNotificationSound, userNotificationSound } from "./user-notification-sound";
 import { setUserTaskDoneSound, userTaskDoneSound } from "./user-task-done-sound";
-import { setUserClock, userClock } from "./user-clock";
+import { deviceClock, setUserClock, userClock } from "./user-clock";
 import { setUserFoldedGroups, userFoldedGroups } from "./user-my-tasks-folded";
 import { setUserPostponeOptions, userPostponeOptions } from "./user-postpone-options";
 import { feedFolds, setFeedFolds } from "./user-feed-folds";
@@ -578,6 +582,8 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     fullWidthPages: await userFullWidthPages(user.id),
     // "Textkommentare: am Rand / unter dem Dokument" (#387, lib/comment-margin-pref.ts).
     commentMargin: await userCommentMargin(user.id),
+    // "Unterseiten-Liste" (#1283) and "Seitenkommentare" (#1282, lib/page-layout-prefs.ts).
+    ...(await userPageLayout(user.id)),
     // "Erledigte Aufgaben durchstreichen" (#458, lib/done-strike-pref.ts).
     strikeDoneTasks: await userStrikeDoneTasks(user.id),
     // "Whiteboard-Fläche: folgt dem Farbschema / immer hell" (#399, lib/whiteboard-canvas-pref.ts).
@@ -596,6 +602,9 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     taskDoneSound: await userTaskDoneSound(user.id),
     // "Uhrzeit": automatic, 24 or 12 hours (#986, lib/clock-pref.ts).
     clock: await userClock(user.id),
+    // The device clock the server knows for the person (#1276): the page
+    // reports its own once per session when it differs (PUT /api/me/device-clock).
+    deviceHours24: await deviceClock(user.id),
     // The due groups folded in My tasks (#961, lib/my-tasks-folded.ts).
     myTasksFolded: await userFoldedGroups(user.id),
     // The postpone options of My tasks (#1031, lib/postpone-options.ts).
@@ -861,22 +870,34 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
   // removed it and when.
   const locking = p.kind === "database" && commentsLockedBy(await databaseSettings(pid));
   let remover: boolean | undefined;
+  const guestReader = await isGuest(user, p.workspace_id);
   // Replies to requesters and their answers (#1093, lib/requester-mail.ts):
   // `kind`, an answer's sender (`external.from`, null once cleared) and,
   // when quoted history was stripped, the whole mail (`external.original`).
   // Both are always locked. Answers have no author: the name is the sender.
-  const comments = await mapAsync((await all<{ id: string; row_id: string | null; author_id: string | null; body: string; rich_body: string | null; removed_by: string | null; removed_at: string | null; locked_at: string | null; kind: string | null; external_from: string | null; mail_original: string | null }>(
-    `SELECT c.id,c.page_id,c.row_id,c.author_id,c.body,c.rich_body,c.resolved,c.created_at,COALESCE(u.name,c.external_from,'') name,c.version,c.edited_at,c.removed_by,c.removed_at,c.locked_at,c.kind,c.external_from,c.mail_original FROM comments c LEFT JOIN users u ON u.id=c.author_id WHERE page_id=? AND (u.id IS NOT NULL OR c.kind='external_answer')
-     UNION ALL SELECT id,page_id,row_id,NULL author_id,body,NULL rich_body,resolved,created_at,name || ' (Gast)' name,1 version,NULL edited_at,NULL removed_by,NULL removed_at,NULL locked_at,NULL kind,NULL external_from,NULL mail_original FROM shared_comments WHERE page_id=? ORDER BY created_at`,
+  const comments = await mapAsync((await all<{ id: string; row_id: string | null; author_id: string | null; body: string; rich_body: string | null; removed_by: string | null; removed_at: string | null; locked_at: string | null; kind: string | null; external_from: string | null; mail_original: string | null; import_author: string | null; internal: number | null; system: number | null }>(
+    `SELECT c.id,c.page_id,c.row_id,c.author_id,c.body,c.rich_body,c.resolved,c.created_at,COALESCE(u.name,c.external_from,'') name,c.version,c.edited_at,c.removed_by,c.removed_at,c.locked_at,c.kind,c.external_from,c.mail_original,c.import_author,c.internal,c.system FROM comments c LEFT JOIN users u ON u.id=c.author_id WHERE page_id=? AND (u.id IS NOT NULL OR c.kind='external_answer')
+     UNION ALL SELECT id,page_id,row_id,NULL author_id,body,NULL rich_body,resolved,created_at,name || ' (Gast)' name,1 version,NULL edited_at,NULL removed_by,NULL removed_at,NULL locked_at,NULL kind,NULL external_from,NULL mail_original,NULL import_author,NULL internal,NULL system FROM shared_comments WHERE page_id=? ORDER BY created_at`,
     pid,
     pid,
   ))
-    .filter((c) => !c.row_id || !hidden.has(c.row_id)), async ({ rich_body, removed_by, removed_at, locked_at, kind, external_from, mail_original, ...c }) => {
+    .filter((c) => !c.row_id || !hidden.has(c.row_id))
+    // Internal notes of a ticket import (#1285): only for the team, never
+    // for the workspace's guests.
+    .filter((c) => Number(c.internal) !== 1 || !guestReader), async ({ rich_body, removed_by, removed_at, locked_at, kind, external_from, mail_original, import_author, internal, system, ...c }) => {
       const external = kind === "external_reply" || kind === "external_answer";
       const locked = external || (!!c.author_id && (!!locked_at || (locking && !!c.row_id)));
-      const extra = external
-        ? { kind, ...(kind === "external_answer" ? { external: { from: external_from, ...(mail_original && !removed_at ? { original: mail_original } : {}) } } : {}) }
-        : {};
+      // An imported comment (#1263): its original author's name, shown as
+      // "Name (importiert)"; `name` stays the member who imported it.
+      const extra = {
+        ...(external
+          ? { kind, ...(kind === "external_answer" ? { external: { from: external_from, ...(mail_original && !removed_at ? { original: mail_original } : {}) } } : {}) }
+          : {}),
+        ...(import_author ? { importedAuthor: import_author } : {}),
+        // Notes of a ticket import (#1285): "Intern", or a system line.
+        ...(Number(internal) === 1 ? { internal: true } : {}),
+        ...(Number(system) === 1 ? { system: true } : {}),
+      };
       if (locked && !removed_at) remover ??= await mayRemoveComments(user, p.workspace_id);
       if (removed_at) return { ...c, ...extra, body: "", content: null, reactions: [], removed: { by: removed_by || "", at: removed_at }, ...(locked ? { locked: true } : {}) };
       return {
@@ -1539,6 +1560,14 @@ async function runCommand(
       // Text comments in the margin or below the document (#387, lib/comment-margin-pref.ts).
       case "profile.commentMargin":
         result = await setUserCommentMargin(user, b.commentMargin);
+        break;
+      // The automatic sub-page list: all, only the unlinked or hidden (#1283, lib/page-layout-prefs.ts).
+      case "profile.subpageList":
+        result = await setUserSubpageList(user, b.subpageList);
+        break;
+      // The page's comments in the panel on the right or above the text (#1282, lib/page-layout-prefs.ts).
+      case "profile.pageComments":
+        result = await setUserPageComments(user, b.pageComments);
         break;
       // Done tasks struck through or only ticked (#458, lib/done-strike-pref.ts).
       case "profile.strikeDoneTasks":
@@ -3464,7 +3493,7 @@ async function runCommand(
           if (Array.isArray(data.comments))
             for (const c of data.comments)
               await run(
-                "INSERT INTO comments(id,page_id,row_id,author_id,body,resolved,created_at,rich_body,version,edited_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO comments(id,page_id,row_id,author_id,body,resolved,created_at,rich_body,version,edited_at,import_author,import_ref,internal,system) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 c.id,
                 p.id,
                 c.row_id,
@@ -3477,6 +3506,12 @@ async function runCommand(
                 // Edits (#450); versions before schema 126 have none.
                 Number(c.version) > 0 ? Number(c.version) : 1,
                 typeof c.edited_at === "string" ? c.edited_at : null,
+                // Imported comments (#1263); versions before schema 208 have none.
+                typeof c.import_author === "string" ? c.import_author : null,
+                // Notes of a ticket import (#1285); versions before schema 212 have none.
+                typeof c.import_ref === "string" ? c.import_ref : null,
+                Number(c.internal) === 1 ? 1 : null,
+                Number(c.system) === 1 ? 1 : null,
               );
           await restoreRelationPairs(user, p.id, data.relationPairs);
           // Tag-backed properties: values become tags again where allowed (#79).
@@ -3780,6 +3815,35 @@ async function runCommand(
         assertNoNewTimes((await database(pid())).fields, given);
         // Tag-backed properties: tag names, new ones only where allowed (#79).
         Object.assign(given, await tagCells(user, await write(), (await database(pid())).fields, given, true));
+        // The record's notes (#1285, lib/record-import.ts): its comment
+        // history, added as imported comments once the record is there.
+        const notes = b.notes === undefined || b.notes === null ? null : parseNotes(user, b.notes);
+        const withNotes = async (rowId: string) => (notes ? { notes: await importNotes(user, pid(), rowId, notes) } : {});
+        // Importing tickets through the API (#1263, lib/record-import.ts):
+        // `match` updates the one record whose key property has the key of
+        // `cells` instead of adding a second one (as rows.import `match`,
+        // lib/import-update.ts); several such records change nothing (409).
+        if (b.match !== undefined && b.match !== null) {
+          const match = importMatchInput.parse(b.match);
+          const fieldsNow = (await database(pid())).fields;
+          const [step] = await planImportMatch(user, await write(), fieldsNow, match, [given]);
+          if (step.kind === "skip") {
+            if (step.reason === "noKey") throw new HttpError(400, "Der Eintrag hat keinen Wert in der Schlüsseleigenschaft.");
+            if (step.reason === "readOnly") throw new HttpError(403, "Den Eintrag mit diesem Schlüssel darfst du nur lesen.");
+            if (step.reason === "notAdded") throw new HttpError(404, "Kein Eintrag hat diesen Schlüssel.");
+            throw new HttpError(409, "Mehrere Einträge haben diesen Schlüssel, nichts wurde geändert.");
+          }
+          if (step.kind === "update") {
+            validateImportedCells(fieldsNow, given, typeof b.timeZone === "string" ? b.timeZone : undefined);
+            const changed = await applyImportUpdates(user, await write(), fieldsNow, match.fieldId, [{ id: step.id, cells: given }]);
+            result = { id: step.id, status: changed.changed.has(step.id) ? "updated" : "unchanged", ...(await withNotes(step.id)) };
+            break;
+          }
+        }
+        // The original creation time (#1263): an ISO text from an API token
+        // with write access. A number is the time a record was made offline
+        // (only for its defaults, creationTime).
+        const historical = typeof b.createdAt === "string" ? (requireImportToken(user), importedTime(b.createdAt)) : null;
         // Contacts: the display name from the names (lib/contacts.ts).
         // A template fills only properties this person may change, like
         // row.template.apply (lib/field-access.ts).
@@ -3810,7 +3874,7 @@ async function runCommand(
         const withDefault = withDefaults((await database(pid())).fields, { ...fromTemplate, ...fromFilters, ...given }, {
           creator: user.id,
           timeZone: typeof b.timeZone === "string" ? b.timeZone : undefined,
-          now: creationTime(b.createdAt),
+          now: historical ?? creationTime(b.createdAt),
         });
         const cells = await contactCellsFor(pid(), (await database(pid())).fields, {}, withDefault, Object.keys(given));
         // People in their property's shape (#535): a list with "Mehrere
@@ -3831,7 +3895,7 @@ async function runCommand(
             rid,
           );
           if (existing?.page_id === pid()) {
-            result = { id: rid };
+            result = { id: rid, ...(await withNotes(rid)) };
             break;
           }
           if (
@@ -3840,15 +3904,28 @@ async function runCommand(
           )
             throw new HttpError(409, "Diese Kennung ist bereits vergeben.");
         }
+        // An existing ticket number (#1263): kept when no record has it;
+        // the counter moves past it.
+        let number: number | null = null;
+        if (b.ticketNumber !== undefined && b.ticketNumber !== null && b.ticketNumber !== "") {
+          if (!(await database(pid())).fields.some((f) => f.type === "id")) throw new HttpError(400, "Diese Datenbank hat keine Ticketnummer.");
+          const keep = await keepTicketNumbers(pid(), [b.ticketNumber], [0]);
+          if (keep.errors.get(0) === "ticketTaken") throw new HttpError(409, "Diese Ticketnummer ist schon vergeben.");
+          if (keep.errors.has(0)) throw new HttpError(400, "Keine gültige Ticketnummer.");
+          number = keep.numbers.get(0) ?? null;
+        }
         await run(
-          "INSERT INTO rows(id,page_id,cells,position,created_by,updated_by) VALUES(?,?,?,?,?,?)",
+          `INSERT INTO rows(id,page_id,cells,position,created_by,updated_by,number${historical !== null ? ",created_at" : ""}) VALUES(?,?,?,?,?,?,?${historical !== null ? ",?" : ""})`,
           rid,
           pid(),
           JSON.stringify(cells),
           Date.now(),
           user.id,
           user.id,
+          number,
+          ...(historical !== null ? [nowText(historical)] : []),
         );
+        if (historical !== null) await audit(user.id, "row.import.createdAt", pid(), `row=${rid} createdAt=${new Date(historical).toISOString()}`);
         if (template)
           await replaceRowDocument(
             rid,
@@ -3871,7 +3948,7 @@ async function runCommand(
           );
         await afterContactWrite(pid(), rid);
         await rowCreated(user, await requirePage(user, pid()), rid);
-        result = { id: rid };
+        result = { id: rid, ...(b.match !== undefined && b.match !== null ? { status: "created" } : {}), ...(number !== null ? { number } : {}), ...(await withNotes(rid)) };
         break;
       }
       case "row.document.sync": {
@@ -4011,10 +4088,36 @@ async function runCommand(
         if (newFields.some((f) => f.type === "id")) await validateTicketPrefix(await write(), (await database(pid())).fields);
         const ticketValues = ticketField ? imported.map((cells) => cells[ticketField.id]) : [];
         if (ticketField) for (const cells of imported) delete cells[ticketField.id];
+        // Importing tickets through the API (#1263, lib/record-import.ts):
+        // `keepTicketNumbers` keeps each added record's own number or
+        // reports it (taken, unreadable) – instead of `ticketFloor`, which
+        // gives such records new numbers; also with `match`.
+        const keepTickets = b.keepTicketNumbers === true;
+        if (keepTickets && b.ticketFloor !== undefined && b.ticketFloor !== null)
+          throw new HttpError(400, "Ticketnummern behält ein Import entweder mit keepTicketNumbers oder mit ticketFloor.");
+        if (keepTickets && !ticketField) throw new HttpError(400, "Diese Datenbank hat keine Ticketnummer.");
         const ticketNumbers =
           ticketField && b.ticketFloor !== undefined && b.ticketFloor !== null
             ? await importTicketNumbers(pid(), ticketValues, z.number().int().min(0).max(TICKET_MAX).parse(b.ticketFloor))
             : null;
+        // Relations matched by another property of their database (#1268,
+        // lib/import-relations.ts): those cells hold values of that
+        // property, which become the ids of the one record each finds.
+        const relationMatch = b.relationMatch === undefined || b.relationMatch === null ? null : relationMatchInput.parse(b.relationMatch);
+        const relations = relationMatch ? await applyRelationMatch(user, await write(), (await database(pid())).fields, relationMatch, imported) : null;
+        // The records' original creation times (#1263), by index: API
+        // tokens with write access only, not in the future, not before 1970;
+        // only for added records (an updated one keeps its own).
+        const createdAt = b.createdAt === undefined || b.createdAt === null ? null : z.array(z.string().max(40).nullable()).max(imported.length).parse(b.createdAt);
+        if (createdAt?.some((value) => value !== null)) requireImportToken(user);
+        const createdTimes = createdAt?.map((value) => (value === null ? null : importedTime(value))) ?? [];
+        // The records' notes (#1285), by index: each record's comment
+        // history, added as imported comments after the records (API tokens
+        // with write access only; at most NOTES_PER_CALL in one call).
+        const notesGiven = b.notes === undefined || b.notes === null ? null : z.array(z.array(z.unknown()).nullable()).max(imported.length).parse(b.notes);
+        if (notesGiven && notesGiven.reduce((n, list) => n + (list?.length ?? 0), 0) > NOTES_PER_CALL)
+          throw new HttpError(413, "Höchstens 10.000 Notizen pro Aufruf.");
+        const notesByIndex: (ImportNote[] | null)[] = notesGiven?.map((list) => (list === null ? null : parseNotes(user, list))) ?? [];
         // Values missing from select properties become options (and a
         // different letter case takes the option's spelling).
         const options = addImportedOptions((await database(pid())).fields, imported);
@@ -4049,12 +4152,18 @@ async function runCommand(
         // with the added ones.
         const plan = match ? await planImportMatch(user, await write(), importFields, match, imported) : null;
         const updates = plan ? plan.flatMap((p, i) => (p.kind === "update" ? [{ id: p.id, cells: imported[i] }] : [])) : [];
-        const adding = plan ? plan.flatMap((p, i) => (p.kind === "add" ? [i] : [])) : imported.map((_, i) => i);
-        const changed = updates.length ? await applyImportUpdates(user, await write(), importFields, match!.fieldId, updates) : { updated: 0, unchanged: 0 };
+        const toAdd = plan ? plan.flatMap((p, i) => (p.kind === "add" ? [i] : [])) : imported.map((_, i) => i);
+        // Kept ticket numbers: a record whose number is taken or unreadable
+        // is not added (an error of that record).
+        const kept = keepTickets ? await keepTicketNumbers(pid(), ticketValues, toAdd) : null;
+        const adding = kept ? toAdd.filter((i) => !kept.errors.has(i)) : toAdd;
+        const changed = updates.length ? await applyImportUpdates(user, await write(), importFields, match!.fieldId, updates) : { updated: 0, unchanged: 0, changed: new Set<string>() };
+        const newIds = new Map(adding.map((i) => [i, id()] as const));
         result = {
           imported: adding.length,
           newOptions: options.added,
           ...(newFields.length ? { newFields: newFields.map((f) => f.id) } : {}),
+          ...(relations ? { relations } : {}),
           ...(plan
             ? {
                 updated: changed.updated,
@@ -4067,7 +4176,23 @@ async function runCommand(
                 ),
               }
             : {}),
+          // `report: true` (#1263): what became of each row, by its index –
+          // an importer needs the new records' ids for their comments.
+          ...(b.report === true
+            ? {
+                results: imported.map((_, i) => {
+                  const step = plan?.[i];
+                  const error = kept?.errors.get(i);
+                  if (error) return { index: i, status: "error", reason: error };
+                  if (step?.kind === "skip") return { index: i, status: step.reason === "notAdded" ? "skipped" : "error", reason: step.reason };
+                  if (step?.kind === "update") return { index: i, id: step.id, status: changed.changed.has(step.id) ? "updated" : "unchanged" };
+                  return { index: i, id: newIds.get(i)!, status: "created", ...(kept?.numbers.has(i) || ticketNumbers?.[i] ? { number: kept?.numbers.get(i) ?? ticketNumbers?.[i] } : {}) };
+                }),
+              }
+            : {}),
         };
+        if (adding.some((i) => createdTimes[i] != null))
+          await audit(user.id, "row.import.createdAt", pid(), `records=${adding.filter((i) => createdTimes[i] != null).length}`);
         // After the database's last record – also after the batch before,
         // when the batches of one file follow each other within seconds.
         const last = (await one<{ p: number | null }>("SELECT MAX(position) AS p FROM rows WHERE page_id=?", pid()))?.p;
@@ -4075,10 +4200,11 @@ async function runCommand(
         // One "imported" entry per record in its activity (#1091).
         await withRowActivity({ k: "import" }, () => forEachAsync(adding, async (i, at) => {
           const cells = imported[i];
-          const rid = id();
+          const rid = newIds.get(i)!;
           const html = documents?.[i] ? cleanHtml(documents[i]) : contents?.[i] ? importContentHtml(contents[i]!) : "";
+          const created = createdTimes[i];
           await run(
-            "INSERT INTO rows(id,page_id,cells,position,created_by,updated_by,content,number) VALUES(?,?,?,?,?,?,?,?)",
+            `INSERT INTO rows(id,page_id,cells,position,created_by,updated_by,content,number${created != null ? ",created_at" : ""}) VALUES(?,?,?,?,?,?,?,?${created != null ? ",?" : ""})`,
             rid,
             pid(),
             // Tag-backed properties create missing tags where allowed (#79);
@@ -4097,10 +4223,32 @@ async function runCommand(
             user.id,
             html,
             // A number of the file, or the next one (the insert trigger).
-            ticketNumbers?.[i] ?? null,
+            ticketNumbers?.[i] ?? kept?.numbers.get(i) ?? null,
+            ...(created != null ? [nowText(created)] : []),
           );
           if (html) await run("INSERT INTO row_documents(row_id,state,html,generation) VALUES(?,?,?,?)", rid, htmlState(html), html, id());
         }));
+        // The notes (#1285): on each added or updated (or unchanged) record;
+        // with `report`, how many each row got and skipped.
+        if (notesGiven) {
+          const totals = { created: 0, skipped: 0 };
+          const perRow = new Map<number, { created: number; skipped: number }>();
+          for (const [i, list] of notesByIndex.entries()) {
+            const step = plan?.[i];
+            const target = newIds.get(i) ?? (step?.kind === "update" ? step.id : undefined);
+            if (!list?.length || !target) continue;
+            const done = await importNotes(user, pid(), target, list);
+            perRow.set(i, done);
+            totals.created += done.created;
+            totals.skipped += done.skipped;
+          }
+          const answer = result as { results?: { index: number }[] };
+          result = {
+            ...answer,
+            notes: totals,
+            ...(answer.results ? { results: answer.results.map((r) => (perRow.has(r.index) ? { ...r, notes: perRow.get(r.index) } : r)) } : {}),
+          };
+        }
         break;
       }
       case "row.update": {
@@ -4179,6 +4327,13 @@ async function runCommand(
         if (!wasLocked && commentsLockedBy(saved)) await stampLockedComments(p.id);
         // Progress properties follow the done rule.
         const fieldsNow = prepareSubtaskFields(p, structuredClone(before), saved);
+        // SLA tracking switched on (#1264): the property that shows the
+        // state, once (it stays when switched off, with its last values).
+        if (saved.sla?.enabled && !fieldsNow.some((f) => f.type === "sla")) {
+          let fieldId = "sla";
+          for (let n = 2; fieldsNow.some((f) => f.id === fieldId); n++) fieldId = `sla${n}`;
+          fieldsNow.push({ id: fieldId, name: "SLA", type: "sla" });
+        }
         if (JSON.stringify(fieldsNow) !== JSON.stringify(before))
           await run("UPDATE databases SET fields=? WHERE page_id=?", JSON.stringify(fieldsNow), p.id);
         result = clientSettings(saved);
@@ -4398,6 +4553,37 @@ async function runCommand(
         // record's requester(s) – only from whoever may edit the record.
         const external = z.enum(["internal", "external_reply"]).default("internal").parse(b.kind ?? undefined) === "external_reply";
         if (external && !b.rowId) throw new HttpError(400, "Antworten an Anfragende gibt es nur bei Einträgen einer Datenbank.");
+        // An imported comment (#1263, lib/record-import.ts): its original
+        // time and its author's name ("Name (importiert)", never a member),
+        // from an API token with write access. History: nobody is notified,
+        // no webhook, workflow or issue sync hears of it, nothing is mailed.
+        // Since #1285 also `internal` (only for the team, marked "Intern"),
+        // `system` (a system line of the other tool) and `externalId` (the
+        // comment's id there: a second import of it changes nothing).
+        const given = (key: string) => b[key] !== undefined && b[key] !== null;
+        const imported =
+          given("createdAt") || given("authorName") || given("internal") || given("system") || given("externalId")
+            ? (requireImportToken(user), {
+                at: given("createdAt") ? importedTime(b.createdAt) : null,
+                author: given("authorName") ? importedAuthor(b.authorName) : null,
+                internal: given("internal") ? z.boolean().parse(b.internal) : false,
+                system: given("system") ? z.boolean().parse(b.system) : false,
+                ref: given("externalId") ? z.union([z.string().trim().min(1).max(200), z.number().int().transform(String)]).parse(b.externalId) : null,
+              })
+            : null;
+        if (imported && external) throw new HttpError(400, "Importierte Kommentare werden nicht per E-Mail versendet.");
+        if (imported?.ref != null) {
+          const known = await one<{ id: string }>(
+            "SELECT id FROM comments WHERE page_id=? AND row_id IS NOT DISTINCT FROM ? AND import_ref=?",
+            p.id,
+            b.rowId ? uuid.parse(b.rowId) : null,
+            imported.ref,
+          );
+          if (known) {
+            result = { id: known.id, skipped: true };
+            break;
+          }
+        }
         // Plain text, or formatted like text comments (#450): people and
         // pages mentioned, attachments, link previews (lib/comment-extras.ts).
         const formatted = b.content == null ? null : await messageInput(b, p, user);
@@ -4405,7 +4591,7 @@ async function runCommand(
         const reply = external ? await prepareReply(user, p, uuid.parse(b.rowId), formatted?.content ?? null) : null;
         const commentId = id();
         await run(
-          "INSERT INTO comments(id,page_id,row_id,author_id,body,rich_body,locked_at,kind) VALUES(?,?,?,?,?,?,?,?)",
+          `INSERT INTO comments(id,page_id,row_id,author_id,body,rich_body,locked_at,kind,import_author,import_ref,internal,system${imported?.at != null ? ",created_at" : ""}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?${imported?.at != null ? ",?" : ""})`,
           commentId,
           p.id,
           b.rowId ? uuid.parse(b.rowId) : null,
@@ -4416,12 +4602,23 @@ async function runCommand(
           // wherever the record goes. A reply to the requester is sent: always.
           reply ? nowText() : await lockStampFor(p.id, b.rowId ? uuid.parse(b.rowId) : null),
           reply ? "external_reply" : null,
+          imported?.author ?? null,
+          imported?.ref ?? null,
+          imported?.internal ? 1 : null,
+          imported?.system ? 1 : null,
+          ...(imported?.at != null ? [nowText(imported.at)] : []),
         );
         result = { id: commentId, ...(reply ? { kind: "external_reply" } : {}) };
+        if (imported) {
+          await audit(user.id, "comment.import", p.id, `comment=${commentId} row=${b.rowId ? uuid.parse(b.rowId) : ""}${imported.at != null ? ` createdAt=${new Date(imported.at).toISOString()}` : ""}`);
+          break;
+        }
         if (reply) await queueReply(user, reply, commentId, body, formatted?.content ?? null);
         const attachments = commentAttachments(formatted?.content).length;
         await emitWebhook(p.workspace_id, "comment.created", { pageId: p.id, rowId: b.rowId ? uuid.parse(b.rowId) : null, text: body, ...(attachments ? { attachments } : {}) }, user.name);
         await commentEvent(p.id, b.rowId ? uuid.parse(b.rowId) : null, user.id, { id: null, text: body, attachments });
+        // SLA tracking (#1264): a member's comment is the first response.
+        await slaCommented(p.id, b.rowId ? uuid.parse(b.rowId) : null, user.id);
         if (b.rowId) await queueIssuePush(p.id, uuid.parse(b.rowId));
         // Followers, the owner, the record's people, earlier commenters and
         // whoever "@Name" names – not the whole workspace, and only who may
@@ -4882,6 +5079,23 @@ async function runCommand(
           fieldsNow,
           z.string().min(1).max(100).parse(b.fieldId),
           z.array(z.union([z.string().max(1000), z.number()])).max(100_000).parse(b.keys),
+        );
+        break;
+      }
+      case "rows.import.relations": {
+        // The preview of a relation column matched by another property of
+        // its database (#1268): what the file's values would link.
+        const p = await write();
+        const fieldsNow = (await database(pid())).fields;
+        const fieldId = z.string().min(1).max(100).parse(b.fieldId);
+        await assertFieldsWritable(user, p, fieldsNow, [fieldId]);
+        result = await previewRelationMatch(
+          user,
+          p,
+          fieldsNow,
+          fieldId,
+          z.string().min(1).max(100).parse(b.propertyId),
+          z.array(z.union([z.string().max(10000), z.number(), z.array(z.string().max(1000)).max(500)])).max(100_000).parse(b.values),
         );
         break;
       }

@@ -39,7 +39,7 @@ import { ct } from "./content-locale";
 import { cleanHtml, escaped, htmlJson, htmlState } from "./document-server";
 import { rewriteDocument, rewriteSchema } from "./document-rewrite";
 import { readableDatabase, readOnlyFieldIds, visibleFields } from "./field-access";
-import { writableDueField } from "./database-settings-schema";
+import { rangeEndOf, writableDueField } from "./database-settings-schema";
 import { enforceQuota } from "./instance-ops";
 import { localToInstant, validDateValue, validZone } from "./date-values";
 import { ALL_DAY_OFFSETS, TIMED_OFFSETS, reminderOffsets, reminderTarget } from "./date-reminder-options";
@@ -101,13 +101,7 @@ export async function captureProperties(user: Identity, page: Page): Promise<Cap
 // property (#834): the default view first, then calendar views, then the
 // others in their order – only one the person may write.
 export function endFieldOf(views: View[], startId: string, writable: { id: string; type: string }[]) {
-  const rank = (v: View) => (v.default ? 0 : v.type === "calendar" ? 1 : 2);
-  return views
-    .filter((v) => (v.type === "calendar" || v.type === "timeline") && v.dateField === startId && v.endDateField && v.endDateField !== startId)
-    .map((v, index) => ({ v, index }))
-    .sort((a, b) => rank(a.v) - rank(b.v) || a.index - b.index)
-    .map(({ v }) => v.endDateField!)
-    .find((id) => writable.some((f) => f.id === id && f.type === "date"));
+  return rangeEndOf(views, startId, writable)?.id;
 }
 // The start date property of a range whose end is `endId` (#866): when the
 // due date is the end of a calendar or timeline view's range, a captured
@@ -345,6 +339,9 @@ export const previewSchema = z.object({
   // The device's clock (true: 24 hours), for a person whose "Uhrzeit" is
   // automatic (#1134): the reminder chip shows it.
   hours24: z.boolean().optional(),
+  // The computer's time zone (IANA): "in 2 Stunden" (#1266) is that long
+  // from now there; without it those words stay text in the preview.
+  timeZone: z.string().max(100).optional(),
 });
 
 // The clock the reminder chip shows (#1134): the person's setting; on
@@ -365,6 +362,7 @@ export async function capturePreview(user: Identity, raw: unknown, acceptLanguag
   const context = {
     today: input.today,
     locale: input.locale,
+    zone: input.timeZone && validZone(input.timeZone) ? input.timeZone : undefined,
     literal: input.literal,
     headings,
     // ">Title": the relations with the records the text may mean (#821).
@@ -533,7 +531,8 @@ export async function desktopCaptureSave(user: Identity, raw: unknown, files: Up
     const relations = input.parse ? await relationProperties(user, page, text) : [];
     // A page or the journal's day (rolled above): "#word" names a heading (#1122).
     const headings = input.parse && page.kind !== "database" ? await pageHeadingTitles(page.id) : undefined;
-    const shorthand = { today: input.today, locale: input.locale, literal: input.literal, properties: [...properties, ...relations], members: await members(page.workspace_id), task, headings };
+    // "in 2 Stunden" (#1266): from now in the capturing computer's zone.
+    const shorthand = { today: input.today, locale: input.locale, zone: input.timeZone && validZone(input.timeZone) ? input.timeZone : undefined, literal: input.literal, properties: [...properties, ...relations], members: await members(page.workspace_id), task, headings };
     // A task's reminder (#1116): "!", "!30m" … as in My tasks; a note keeps
     // its text – into a database a record is the task either way (#1136).
     const reminder = (task || page.kind === "database") && input.parse ? reminderIn(text, input.literal) : null;
