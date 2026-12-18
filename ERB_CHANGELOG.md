@@ -1,5 +1,9 @@
 # EasyRent Flowplan changes
 
+## 0.15.0-erb.2 — 2026-12-18
+
+- Ask AI follows explicit language requests, then the latest question, then the interface language. Retrieved text and earlier German answers do not select the response language.
+
 ## 0.15.0-erb.1 — 2026-12-18
 
 - Named inline database creation in documents and record bodies, native parent ownership and safe Undo.
