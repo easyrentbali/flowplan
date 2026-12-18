@@ -10,7 +10,7 @@ import { serverError } from "@/lib/request-context";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { checkOrigin, HttpError, requireUser } from "@/lib/auth";
-import { withRequestLocale } from "@/lib/content-locale";
+import { localeOfRequest, withRequestLocale } from "@/lib/content-locale";
 import { readTextLimited } from "@/lib/request-body";
 import { limitAiLookup, limitAiSetup } from "@/lib/action-limits";
 import { requireAdmin, requireMember, requirePage } from "@/lib/permissions";
@@ -213,11 +213,12 @@ async function handlePOST(req: Request, { params }: { params: Promise<{ path: st
     if (path.length === 1 && path[0] === "ask") {
       const b = askInput.parse(await body(req, 200_000));
       await requireMember(user, b.workspaceId);
-      const prepared = await prepareAsk(user, b, req.signal);
+      const locale = localeOfRequest(req);
+      const prepared = await prepareAsk(user, b, req.signal, locale);
       const sources = Buffer.from(JSON.stringify(prepared.sources)).toString("base64");
       if (prepared.nothing)
         return new Response(ct(NOTHING_FOUND[0], NOTHING_FOUND[1]), {
-          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Flowplan-Sources": sources, "X-Content-Type-Options": "nosniff" },
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Flowplan-Sources": sources, "X-Flowplan-Ask-Locale": locale, "X-Content-Type-Options": "nosniff" },
         });
       const response = await aiStreamResponse(
         user,
@@ -226,6 +227,7 @@ async function handlePOST(req: Request, { params }: { params: Promise<{ path: st
         { workspaceId: b.workspaceId, signal: req.signal, charged: true },
       );
       response.headers.set("X-Flowplan-Sources", sources);
+      response.headers.set("X-Flowplan-Ask-Locale", locale);
       if (prepared.semantic) response.headers.set("X-Flowplan-Semantic", "1");
       // "Diese Seite" went along – in full, or cut to fit the model.
       if (prepared.page) response.headers.set("X-Flowplan-Page", prepared.page.truncated ? "truncated" : "full");

@@ -32,6 +32,7 @@ test("the prompt has explicit request/question/UI precedence and keeps sources a
   assert.match(system, /not from the sources.*earlier assistant answers/);
   assert.match(system, /conflicting language requests/);
   assert.match(system, /including.*Indonesian/);
+  assert.match(system, /name, identifier, number or other language-neutral fragment.*MUST reply in English/);
   assert.match(system, /Today is 2026-12-18/);
 });
 
@@ -54,7 +55,8 @@ test("an English UI request keeps its language fallback with a German page and p
   assert.equal(prepared.sources[0].pageId, pageId);
   assert.match(prepared.messages.at(-1)!.content, /Die Wartung beginnt um neun Uhr/);
   assert.match(prepared.messages[1].content, /Die Wartung/);
-  assert.match(prepared.messages.at(-1)!.content, /Frage: Summarize$/);
+  assert.match(prepared.messages.at(-1)!.content, /Current question: Summarize/);
+  assert.match(prepared.messages.at(-1)!.content, /language-neutral fragment, answer in English/);
 });
 
 test("a current explicit Indonesian request survives prompt preparation unchanged despite a German UI/source", async () => {
@@ -62,11 +64,19 @@ test("a current explicit Indonesian request survives prompt preparation unchange
   const prepared = await withContentLocale("de", () => prepareAsk(user, { workspaceId, question, page: { pageId } }));
   assert.match(prepared.system, /Interface language fallback: German/);
   assert.match(prepared.system, /explicit request.*takes priority/i);
-  assert.ok(prepared.messages.at(-1)!.content.endsWith(question));
+  assert.ok(prepared.messages.at(-1)!.content.includes("Current question: " + question));
 });
 
 test("empty retrieval uses the same request-language policy", async () => {
   const prepared = await withContentLocale("en", () => prepareAsk(user, { workspaceId, question: "zzqxvkpnonexistent", scope: { kind: "page", pageId } }));
   assert.equal(prepared.nothing, true);
   assert.match(prepared.system, /Interface language fallback: English/);
+});
+
+// Lazy route chunks must receive the parsed request locale explicitly rather
+// than relying on ambient context surviving module boundaries.
+test("an explicitly supplied request locale survives a different ambient content locale", async () => {
+  const prepared = await withContentLocale("de", () => prepareAsk(user, { workspaceId, question: "Anna?", page: { pageId } }, undefined, "en"));
+  assert.match(prepared.system, /MUST reply in English/);
+  assert.doesNotMatch(prepared.system, /Interface language fallback: German/);
 });

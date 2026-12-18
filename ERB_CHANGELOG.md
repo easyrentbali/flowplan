@@ -1,5 +1,10 @@
 # EasyRent Flowplan changes
 
+## 0.15.0-erb.3 — 2026-12-18
+
+- Pass Ask AI's parsed request locale explicitly through lazy server handlers and reinforce the UI language for names, IDs and other neutral fragments.
+- Expose the non-secret fallback locale in the Ask response headers for hosted diagnostics.
+
 ## 0.15.0-erb.2 — 2026-12-18
 
 - Ask AI follows explicit language requests, then the latest question, then the interface language. Retrieved text and earlier German answers do not select the response language.

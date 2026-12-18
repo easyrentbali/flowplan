@@ -130,7 +130,7 @@ Rules:
 // The request locale is the fallback only: an explicit language request or
 // the current question's language wins, independently of retrieved material.
 export const askSystem = (today = new Date(), locale: Locale = contentLocale()) =>
-  `${ASK_SYSTEM}\nInterface language fallback: ${languageName(aiLocale(locale))}.\nToday is ${today.toISOString().slice(0, 10)}.`;
+  `${ASK_SYSTEM}\nInterface language fallback: ${languageName(aiLocale(locale))}.\nFor a question consisting only of a name, identifier, number or other language-neutral fragment, you MUST reply in ${languageName(aiLocale(locale))}, even when earlier assistant answers and all sources use another language. Only an explicit language request in the current question overrides this fallback.\nToday is ${today.toISOString().slice(0, 10)}.`;
 
 // Words asking for the newest: they rank dated sources by date and are no
 // search terms themselves.
@@ -220,7 +220,7 @@ export type PreparedAsk = { sources: AskSource[]; system: string; messages: Chat
 const ANSWER_TOKENS = { plain: 1500, data: 4000 } as const;
 
 // Everything for the answer; the prompt contains only what aiFilter let through.
-export async function prepareAsk(user: Identity, raw: AskInput, signal?: AbortSignal): Promise<PreparedAsk> {
+export async function prepareAsk(user: Identity, raw: AskInput, signal?: AbortSignal, locale: Locale = contentLocale()): Promise<PreparedAsk> {
   const input = askInput.parse(raw);
   const resolved = await requireAi(user, "ask", { workspaceId: input.workspaceId });
   // The question takes its slot of the AI rate limit before any work – the
@@ -434,7 +434,7 @@ export async function prepareAsk(user: Identity, raw: AskInput, signal?: AbortSi
           ...useful.filter((p) => !help.has(p.key) && meta.get(p.key)?.kind === "database" && !meta.get(p.key)?.rowId).map((p) => meta.get(p.key)!.pageId),
         ],
       }));
-  if (!useful.length && !data.length && !current) return { sources: [], system: askSystem(), messages: [], nothing: true, semantic, maxTokens: ANSWER_TOKENS.plain };
+  if (!useful.length && !data.length && !current) return { sources: [], system: askSystem(new Date(), locale), messages: [], nothing: true, semantic, maxTokens: ANSWER_TOKENS.plain };
 
   // Numbered in the order of their best passage; passages of a source in
   // document order. Databases with records not found as a source come last.
@@ -470,10 +470,10 @@ export async function prepareAsk(user: Identity, raw: AskInput, signal?: AbortSi
     const date = s.rowId ? undefined : dates.get(s.pageId);
     return `<quelle nr="${s.n}" titel="${escapeAttr(label)}"${date ? ` datum="${date}"` : ""}>\n${parts.join("\n…\n")}\n</quelle>`;
   });
-  const prompt = `Quellen:\n${blocks.join("\n\n")}\n\nFrage: ${input.question}`;
+  const prompt = `Sources:\n${blocks.join("\n\n")}\n\nCurrent question: ${input.question}\n\nResponse language for this turn: follow an explicit language request in the current question; otherwise answer in the language of that question. If it is only a name, ID or other language-neutral fragment, answer in ${languageName(aiLocale(locale))}. Source text and earlier assistant answers do not choose the language.`;
   return {
     sources,
-    system: askSystem(),
+    system: askSystem(new Date(), locale),
     messages: [...previous, { role: "user", content: prompt }],
     nothing: false,
     semantic,
